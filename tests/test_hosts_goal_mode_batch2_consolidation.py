@@ -308,6 +308,35 @@ def test_legacy_batch2_packages_are_thin_forwarding_shims_only(tmp_path: Path) -
         assert proc.returncode == 0, f"{help_script} --help: {proc.stderr}"
 
 
+def test_batch2_legacy_imports_warn_once_including_reload(tmp_path: Path) -> None:
+    program = """
+import importlib
+import sys
+import warnings
+
+sys.path.insert(0, sys.argv[1])
+for host in ("claude", "kunluncode", "zcode"):
+    legacy = f"loopx.{host}_goal_mode"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", DeprecationWarning)
+        module = importlib.import_module(legacy)
+        assert importlib.import_module(legacy) is module
+        importlib.reload(module)
+    notices = [str(item.message) for item in caught if issubclass(item.category, DeprecationWarning)
+               and legacy in str(item.message)]
+    assert len(notices) == 1 and f"loopx.hosts.{host}" in notices[0], (legacy, notices)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", program, str(REPO_ROOT)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_kunluncode_source_root_and_core_prepare_stage_canonical_and_shims(
     tmp_path: Path,
 ) -> None:
@@ -335,6 +364,9 @@ def test_kunluncode_source_root_and_core_prepare_stage_canonical_and_shims(
         "loopx/zcode_goal_mode/bridge.py",
     ):
         assert (staged / rel).is_file(), rel
+    with (staged / "pyproject.toml").open("rb") as project:
+        scripts = tomllib.load(project)["project"]["scripts"]
+    assert scripts["loopx-kunluncode"] == "loopx.hosts.kunluncode.cli:main"
 
 
 def test_claude_direct_scripts_resolve_repo_and_plugin_root_without_pythonpath(

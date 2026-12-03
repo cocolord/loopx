@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import importlib
+import warnings
 
 from loopx.hosts import kunluncode as _target
 
 _SUBMODULES = frozenset(
     {"app_server", "cli", "context", "control_plane", "guards", "runtime", "server"}
 )
+
+
+# Reloads reuse this module's namespace.
+if not globals().get("_deprecation_warning_emitted", False):
+    warnings.warn(
+        "loopx.kunluncode_goal_mode is deprecated. Use loopx.hosts.kunluncode.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    _deprecation_warning_emitted = True
 
 
 def __getattr__(name: str) -> object:
