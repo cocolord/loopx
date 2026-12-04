@@ -89,12 +89,14 @@ def make_variants(core: Path, node: Path, license_text: bytes, root: Path, tools
     with ZipFile(core) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     metadata = f"{CORE_INFO}/METADATA"
-    header, separator, body = members[metadata].partition(b"\n\n")
-    assert separator and b"Provides-Extra: runtime\n" not in header
-    extra_metadata = (
-        b"\nProvides-Extra: runtime\n"
-        b'Requires-Dist: loopx-d1-node-fixture==22.22.3; extra == "runtime"'
-    )
+    line_end = b"\r\n" if b"\r\n\r\n" in members[metadata] else b"\n"
+    header, separator, body = members[metadata].partition(line_end * 2)
+    assert separator and b"Provides-Extra: runtime" not in header.splitlines()
+    extra_metadata = line_end.join((
+        b"",
+        b"Provides-Extra: runtime",
+        b'Requires-Dist: loopx-d1-node-fixture==22.22.3; extra == "runtime"',
+    ))
     write_wheel(extra / core.name, {**members, metadata: header + extra_metadata + separator + body}, CORE_INFO)
     node_bytes = node.read_bytes()
     node_info = f"{COMPANION}.dist-info"
