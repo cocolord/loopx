@@ -1,0 +1,53 @@
+name: M3 Windows installation ownership qualification
+
+"on":
+  push:
+    branches: [codex/m3-windows-owner-qualification-20261204]
+    paths:
+      - .github/workflows/m3-windows-owner-qualification.yml
+      - .github/qualification/m3_windows_owner.py
+
+permissions:
+  contents: read
+
+jobs:
+  native-installation:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      LOOPX_USAGE_PING: "0"
+      UV_PYTHON_DOWNLOADS: never
+      npm_config_audit: "false"
+      npm_config_fund: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: loopx-project/loopx
+          ref: c045e12a71018da168e574558feda35664ceca9d
+          fetch-depth: 2
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+          enable-cache: false
+      - name: Qualify exact Core and launchers with installed wheels
+        run: python .github/qualification/m3_windows_owner.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: m3-windows-installation-receipt
+          path: ${{ runner.temp }}/m3-windows-receipt.json
+          if-no-files-found: error
+          retention-days: 1
