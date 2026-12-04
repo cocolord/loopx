@@ -1,0 +1,40 @@
+name: D1 Windows installed Node qualification
+
+"on":
+  push:
+    branches: [codex/d1-windows-qualification-20261204]
+    paths:
+      - .github/workflows/d1-windows-qualification.yml
+      - .github/qualification/d1_windows_node.py
+
+permissions:
+  contents: read
+
+jobs:
+  installed-launchers:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: windows-latest
+    timeout-minutes: 14
+    env:
+      LOOPX_USAGE_PING: "0"
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+          enable-cache: false
+      - name: Compare exact installed Core revisions
+        run: python .github/qualification/d1_windows_node.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: d1-windows-installation-receipt
+          path: ${{ runner.temp }}/d1-windows-receipt.json
+          if-no-files-found: error
+          retention-days: 1
