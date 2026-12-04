@@ -232,8 +232,9 @@ def main():
             platform_test + "::test_windows_interpreter_line_runs_a_real_executable",
         ], root)
         assert evidence["exact_owner_powershell"]["tests"] == 3
-        print(call(env_python, "scripts/chat_bundle.py", "build", "--install", cwd=source, timeout=280).strip()[-1200:], flush=True)
+        call(env_python, "scripts/chat_bundle.py", "build", "--install", cwd=source, timeout=280)
         call(env_python, "scripts/chat_bundle.py", "verify", "--source", cwd=source)
+        print("Built and verified the Chat bundle.", flush=True)
         shared = root / "wheels"
         for distribution in ("loopx", "loopx-core", *COMPANIONS):
             build_wheel(source, root / "stage-owner", distribution, shared)
