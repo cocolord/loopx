@@ -174,7 +174,7 @@ else:
     observations = []
     evidence["guarded_installation"] = observations
     try:
-        for name, route in (("module", module), ("installed_console", [launcher])):
+        for name, route in (("installed_console", [launcher]), ("module", module)):
             operations = case / f"operations-{name}"
             result_env = {**env, "LOOPX_UPDATE_STATE_DIR": str(operations)}
             result = run(*route, *prefix, "update", "apply", cwd=case, env=result_env, expected=1)
@@ -185,17 +185,28 @@ else:
                            "operation_result_present": any(operations.glob("*/result.json"))}
             observations.append(observation)
             assert answer["ok"] is False and answer["changes_applied"] is False and answer["execution"] is None
-            assert "split layout" in answer["error"] and "separate environment" in answer["error"], observation
             assert answer["plan"]["mutates_release_install"] is False
-            assert answer["next_action"]["kind"] == "review_update_target"
-            [state] = operations.glob("*/result.json")
-            persisted = json.loads(state.read_bytes())
-            assert persisted["error"] == answer["error"] and persisted["changes_applied"] is False
+            assert observation["driver"] == "python_pip"
+            if name == "installed_console":
+                assert "running Windows console launcher" in answer["error"], observation
+                action = answer["next_action"]
+                assert action["kind"] == "use_installation_owner" and not observation["operation_result_present"]
+                retry = action["command"]
+                assert retry.startswith("& ") and str(python) in retry and "loopx.entrypoint" in retry
+                assert answer["commands"]["apply"] == retry
+                observation["owning_python_retry"] = True
+            else:
+                assert "split layout" in answer["error"] and "separate environment" in answer["error"], observation
+                assert answer["next_action"]["kind"] == "review_update_target"
+                [state] = operations.glob("*/result.json")
+                persisted = json.loads(state.read_bytes())
+                assert persisted["error"] == answer["error"] and persisted["changes_applied"] is False
+                observation["terminal_receipt"] = True
             assert inventory(python, case, env) == before
             assert digest(registry) == before_registry and sqlite_state(runtime) == before_authority
             assert todo_state(route, prefix, todo_id, case, env) == before_todo
             assert f"loopx {OFFICIAL_VERSION}" in run(launcher, "--version", cwd=case, env=env).stdout
-            observation.update(name_and_version_resolved=True, execution_started=False, terminal_receipt=True,
+            observation.update(name_and_version_resolved=True, execution_started=False,
                                unchanged_record_entries=len(before["loopx"]["files"]), same_original_todo=True)
     finally:
         retire(python, case, env)
