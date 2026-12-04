@@ -148,7 +148,7 @@ def split_selected(python, case, env):
     assert planned == {"loopx": SPLIT_VERSION, "loopx-core": SPLIT_VERSION}, planned
 
 
-def guarded_case(root, wheel, support, index):
+def guarded_case(root, wheel, support, index, evidence):
     case = root / "guarded"
     python, launcher, env = create_environment(case, wheel, support, index)
     module = [python, "-I", "-m", "loopx.entrypoint"]
@@ -158,15 +158,34 @@ def guarded_case(root, wheel, support, index):
     before = inventory(python, case, env)
     assert "loopx-core" not in before and not before["loopx"]["missing"]
     split_selected(python, case, env)
+    resolver = """
+import json, sys
+from loopx.cli_commands.update_source import pin_pip_update_target
+try:
+    pin_pip_update_target(json.loads(sys.argv[1]), installed_version='2.4.1', timeout_seconds=60)
+except ValueError as error:
+    print(json.dumps({'refused': True, 'split': 'split layout' in str(error)}))
+else:
+    print(json.dumps({'refused': False, 'split': False}))
+"""
+    command = json.dumps([str(part) for part in (*pip_command(python), "loopx")])
+    evidence["direct_target_resolution"] = json.loads(run(python, "-I", "-c", resolver, command,
+                                                         cwd=case, env=env).stdout)
     observations = []
+    evidence["guarded_installation"] = observations
     try:
         for name, route in (("module", module), ("installed_console", [launcher])):
             operations = case / f"operations-{name}"
             result_env = {**env, "LOOPX_UPDATE_STATE_DIR": str(operations)}
             result = run(*route, *prefix, "update", "apply", cwd=case, env=result_env, expected=1)
             answer = json.loads(result.stdout)
+            diagnostic = str(answer.get("error", "")).replace(str(case), "<case>").replace(case.as_posix(), "<case>")
+            observation = {"entrypoint": name, "exit": result.returncode, "diagnostic": diagnostic[:350],
+                           "driver": answer.get("install_lifecycle", {}).get("execution_driver"),
+                           "operation_result_present": any(operations.glob("*/result.json"))}
+            observations.append(observation)
             assert answer["ok"] is False and answer["changes_applied"] is False and answer["execution"] is None
-            assert "split layout" in answer["error"] and "separate environment" in answer["error"]
+            assert "split layout" in answer["error"] and "separate environment" in answer["error"], observation
             assert answer["plan"]["mutates_release_install"] is False
             assert answer["next_action"]["kind"] == "review_update_target"
             [state] = operations.glob("*/result.json")
@@ -176,9 +195,8 @@ def guarded_case(root, wheel, support, index):
             assert digest(registry) == before_registry and sqlite_state(runtime) == before_authority
             assert todo_state(route, prefix, todo_id, case, env) == before_todo
             assert f"loopx {OFFICIAL_VERSION}" in run(launcher, "--version", cwd=case, env=env).stdout
-            observations.append({"entrypoint": name, "exit": 1, "name_and_version_resolved": True,
-                                 "execution_started": False, "terminal_receipt": True,
-                                 "unchanged_record_entries": len(before["loopx"]["files"]), "same_original_todo": True})
+            observation.update(name_and_version_resolved=True, execution_started=False, terminal_receipt=True,
+                               unchanged_record_entries=len(before["loopx"]["files"]), same_original_todo=True)
     finally:
         retire(python, case, env)
     return observations
@@ -291,7 +309,7 @@ def main():
         index.mkdir()
         wheel_fixture(index, "loopx-core", SPLIT_VERSION, files={"loopx/entrypoint.py": "# Split ownership fixture.\n"})
         wheel_fixture(index, "loopx", SPLIT_VERSION, requires=f"loopx-core=={SPLIT_VERSION}")
-        evidence["guarded_installation"] = guarded_case(root, candidate, support, index)
+        guarded_case(root, candidate, support, index, evidence)
         print("The guarded CLI retained its files and original Todo in both entry points.", flush=True)
         evidence["released_control"] = released_control(root, official, support, index)
         print("Read the released owner and the original Todo after isolated recovery.", flush=True)
