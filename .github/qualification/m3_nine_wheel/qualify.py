@@ -207,13 +207,36 @@ def qualify_bare(installation: Installed) -> dict:
     command = installation.doctor((copied,), expected=1)["release_candidate"]["distribution_command"]
     assert not command["ok"] and Path(command["command"]).resolve() == copied.resolve()
     assert installation.command.resolve() in {Path(item).resolve() for item in command["recorded_commands"]}
-    no_node = dict(installation.env, PATH=str(installation.root / "empty-path"))
+    # A new locator directory excludes the Effect runtime started by Deep Doctor.
+    cold = installation.root / "cold"
+    empty_path = cold / "bin"
+    empty_path.mkdir(parents=True)
+    temporary = cold / "temp"
+    temporary.mkdir()
+    no_node = dict(installation.env, PATH=str(empty_path), TMPDIR=str(temporary),
+                   TEMP=str(temporary), TMP=str(temporary))
     assert shutil.which("node", path=no_node["PATH"]) is None
-    status = json.loads(installation.invoke("status", "--format", "json", env=no_node))
-    assert status["goal_count"] == 0 and status["diagnostic_code"] == "node_unavailable"
+    cold_options = ("--runtime-root", cold / "runtime", "--format", "json")
+    status = json.loads(output(
+        installation.command, *cold_options, "--registry", installation.registry, "status",
+        env=no_node, cwd=cold,
+    ))
+    assert status["ok"] and status["goal_count"] == 0 and status.get("diagnostic_code") == "node_unavailable", status
+
+    project = cold / "project"
+    project.mkdir()
+    registry = cold / "registry.json"
+    result = json.loads(output(
+        installation.command, *cold_options, "--registry", registry, "connect",
+        "--project", project, "--goal-id", "cold-native-wheel", "--no-global-sync",
+        expected=1, env=no_node, cwd=cold,
+    ))
+    assert result.get("diagnostic_code") == "node_unavailable", result
+    assert not registry.exists() and not (project / ".loopx").exists()
     assert installation.registry.read_bytes() == installation.original_registry
     return {"console_and_module": True, "copied_launcher_refused": True,
-            "node_free_status": "node_unavailable", "registry_unchanged": True}
+            "node_free_status": "node_unavailable", "node_free_connect_exit": 1,
+            "cold_runtime_locator": True, "registry_unchanged": True, "connect_created_state": False}
 
 
 def main():
@@ -225,9 +248,8 @@ def main():
                 "platform": {"system": platform.system(), "machine": platform.machine(),
                              "python": platform.python_version(), "node": output("node", "--version").strip()}}
     try:
-        assert output("git", "rev-parse", "HEAD^").strip() == SOURCE
-        assert output("git", "rev-parse", "HEAD^{tree}").strip() != TREE
-        assert output("git", "rev-parse", "HEAD^^{tree}").strip() == TREE
+        output("git", "merge-base", "--is-ancestor", SOURCE, "HEAD")
+        assert output("git", "rev-parse", f"{SOURCE}^{{tree}}").strip() == TREE
         overlay_paths = output("git", "diff", "--name-only", SOURCE, "HEAD").splitlines()
         assert overlay_paths and all(
             path.startswith(".github/qualification/m3_nine_wheel/") or path == ".github/workflows/m3-windows-nine-wheel.yml"
