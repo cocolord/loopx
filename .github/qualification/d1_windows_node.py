@@ -89,7 +89,8 @@ def make_variants(core: Path, node: Path, license_text: bytes, root: Path, tools
     with ZipFile(core) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     metadata = f"{CORE_INFO}/METADATA"
-    line_end = b"\r\n" if b"\r\n\r\n" in members[metadata] else b"\n"
+    first_header = members[metadata].splitlines(keepends=True)[0]
+    line_end = b"\r\n" if first_header.endswith(b"\r\n") else b"\n"
     header, separator, body = members[metadata].partition(line_end * 2)
     assert separator and b"Provides-Extra: runtime" not in header.splitlines()
     extra_metadata = line_end.join((
@@ -166,7 +167,7 @@ def compare_launchers(root: Path, tools: Path, node: Path, old_node: Path, revis
     env = package_env(root / "temp", tools)
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
-    system_path = Path(env["SystemRoot"]) / "System32"
+    system_path = Path(os.environ["SystemRoot"]) / "System32"
     assert shutil.which("node", path=str(system_path)) is None
     uv = shutil.which("uv")
     assert uv is not None
