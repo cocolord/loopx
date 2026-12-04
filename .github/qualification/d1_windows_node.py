@@ -267,7 +267,7 @@ def compare_launchers(root: Path, tools: Path, node: Path, old_node: Path, revis
         "PIPX_MAN_DIR": str(root / "pipx-man"),
     }
     run(manager, "-I", "-m", "pipx", "install", "--backend", "pip", "--python", sys.executable,
-        "--fetch-python", "never", "--pip-args", f'--no-index --find-links "{root / "extra"}"',
+        "--fetch-python", "never", "--pip-args", f"--no-index --find-links={(root / 'extra').as_uri()}",
         EXTRA, env=pipx_env)
     pipx_venv = root / "pipx" / "venvs" / "loopx-core"
     assert_private_node(pipx_venv)
