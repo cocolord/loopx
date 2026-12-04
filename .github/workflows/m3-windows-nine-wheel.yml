@@ -1,0 +1,47 @@
+name: M3 native Windows nine-wheel qualification
+
+"on":
+  push:
+    branches: [codex/m3-windows-nine-wheel-20261204]
+    paths:
+      - .github/workflows/m3-windows-nine-wheel.yml
+      - .github/qualification/m3_nine_wheel/**
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installation:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      LOOPX_USAGE_PING: "0"
+      UV_PYTHON_DOWNLOADS: never
+      npm_config_audit: "false"
+      npm_config_fund: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+          enable-cache: false
+      - name: Qualify installed Meta across the public CLI route catalog
+        run: python .github/qualification/m3_nine_wheel/qualify.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: m3-windows-nine-wheel-receipt
+          path: ${{ runner.temp }}/m3-windows-nine-wheel-receipt.json
+          if-no-files-found: error
+          retention-days: 1
