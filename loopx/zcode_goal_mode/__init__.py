@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 import importlib
+import warnings
 
 from loopx.hosts import zcode as _target
 
 _SUBMODULES = frozenset({"api", "bridge", "diagnostics"})
+
+
+# Reloads reuse this module's namespace.
+if not globals().get("_deprecation_warning_emitted", False):
+    warnings.warn(
+        "loopx.zcode_goal_mode is deprecated. Use loopx.hosts.zcode.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    _deprecation_warning_emitted = True
 
 
 def __getattr__(name: str) -> object:
