@@ -1,0 +1,50 @@
+name: D1 Node 24 Windows installed PR qualification
+
+"on":
+  push:
+    branches: [codex/qualify-d1-win24-9646-20261207-w2kLOKji]
+    paths:
+      - .github/workflows/qualification-d1-win24-9646.yml
+      - .github/qualification/d1_windows_9646.py
+
+permissions:
+  contents: read
+
+jobs:
+  installed-core-and-meta:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      LOOPX_USAGE_PING: "0"
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/qualification
+      - uses: actions/checkout@v7
+        with:
+          repository: cocolord/loopx
+          ref: 2c884adcaf3b6edcbd14bc1dd479e435a19f9b50
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+          enable-cache: false
+      - name: Qualify native Windows installs from the pinned PR head
+        run: python .github/qualification/d1_windows_9646.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: d1-win24-9646-receipt
+          path: ${{ runner.temp }}/d1-win24-9646-receipt.json
+          if-no-files-found: error
+          retention-days: 2
