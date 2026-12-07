@@ -198,7 +198,7 @@ def unsupported(scope, core, supported, older):
     return findings
 
 
-def qualified(scope, core, meta, supported, older, wheels, dependencies):
+def qualified(scope, core, meta, supported, older, wheels, dependencies, findings):
     private = core.with_name("node.exe")
     assert not private.exists()
     cases = (
@@ -207,41 +207,39 @@ def qualified(scope, core, meta, supported, older, wheels, dependencies):
         ("private_python_scripts", None, None, core, 0),
         ("matched_meta_explicit", None, supported, meta, 6),
     )
-    findings = {}
     for label, path, explicit, python, count in cases:
         with session(scope, label, path, explicit=explicit) as (home, env):
             if label == "private_python_scripts":
                 shutil.copy2(supported, private)
-            try:
-                original = healthy(doctor(python, home, env, deep=True), count)
-                details = {"deep_doctor_checks": 8, "node": FLOOR,
-                           "ready_companions": count, "fingerprint": original}
-                if python == meta:
-                    run([meta, "-I", "-m", "pip", "uninstall", "--yes", "loopx-workspace"], cwd=home, env=env)
-                    missing = doctor(meta, home, env, expected=1, deep=True)
-                    row, = [r for r in missing["companion_distributions"] if r["distribution"] == "loopx-workspace"]
-                    assert not row["installed"] and "not_installed" in row["reasons"]
-                    pip_install(meta, wheels, dependencies, f"loopx-workspace=={VERSION}", cwd=home, env=env)
-                    site = Path(run([meta, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
-                                    cwd=home, env=env).strip())
-                    assert site.is_relative_to(meta.parent.parent)
-                    metadata, = site.glob("loopx_capability_issue_fix-*.dist-info/METADATA")
-                    original_bytes = metadata.read_bytes()
-                    try:
-                        metadata.write_bytes(original_bytes + b"\n\xff\n")
-                        damaged = doctor(meta, home, env, expected=1, deep=True)
-                        row, = [r for r in damaged["companion_distributions"]
-                                 if r["distribution"] == "loopx-capability-issue-fix"]
-                        assert row["installed"] and not row["ready"] and "invalid_companion_metadata" in row["reasons"]
-                    finally:
-                        metadata.write_bytes(original_bytes)
-                    run([meta, "-I", "-m", "pip", "check"], cwd=home, env=env)
-                    assert healthy(doctor(meta, home, env, deep=True), count) == original
-                    details.update(missing_workspace=True, corrupt_issue_fix_metadata=True, restored_fingerprint=True)
-                findings[label] = details
-            finally:
-                private.unlink(missing_ok=True)
-    return findings
+            original = healthy(doctor(python, home, env, deep=True), count)
+            details = {"deep_doctor_checks": 8, "node": FLOOR,
+                       "ready_companions": count, "fingerprint": original}
+            if python == meta:
+                run([meta, "-I", "-m", "pip", "uninstall", "--yes", "loopx-workspace"], cwd=home, env=env)
+                missing = doctor(meta, home, env, expected=1, deep=True)
+                row, = [r for r in missing["companion_distributions"] if r["distribution"] == "loopx-workspace"]
+                assert not row["installed"] and "not_installed" in row["reasons"]
+                pip_install(meta, wheels, dependencies, f"loopx-workspace=={VERSION}", cwd=home, env=env)
+                site = Path(run([meta, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                                cwd=home, env=env).strip())
+                assert site.is_relative_to(meta.parent.parent)
+                metadata, = site.glob("loopx_capability_issue_fix-*.dist-info/METADATA")
+                original_bytes = metadata.read_bytes()
+                try:
+                    metadata.write_bytes(original_bytes + b"\n\xff\n")
+                    damaged = doctor(meta, home, env, expected=1, deep=True)
+                    row, = [r for r in damaged["companion_distributions"]
+                             if r["distribution"] == "loopx-capability-issue-fix"]
+                    assert row["installed"] and not row["ready"] and "invalid_companion_metadata" in row["reasons"]
+                finally:
+                    metadata.write_bytes(original_bytes)
+                run([meta, "-I", "-m", "pip", "check"], cwd=home, env=env)
+                assert healthy(doctor(meta, home, env, deep=True), count) == original
+                details.update(missing_workspace=True, corrupt_issue_fix_metadata=True, restored_fingerprint=True)
+        # The Windows executable can be unlinked after the fixture retires its runtime.
+        if label == "private_python_scripts":
+            private.unlink()
+        findings[label] = details
 
 
 def main():
@@ -258,9 +256,11 @@ def main():
         with tempfile.TemporaryDirectory(prefix="lx-win24-", dir=ROOT) as temporary:
             scope = Path(temporary)
             supported, older = prepare_nodes(scope)
+            receipt["node"]["executable_sizes_bytes"] = {FLOOR: supported.stat().st_size, OLDER: older.stat().st_size}
             receipt["stage"] = "build_wheels"
             wheels, dependencies, hashes = build_wheels(scope)
             receipt["wheel_sha256"] = hashes
+            receipt["wheel_sizes_bytes"] = {wheel.name: wheel.stat().st_size for wheel in wheels.glob("*.whl")}
             receipt["stage"] = "offline_install"
             core = provision(scope, "bare-core", "loopx-core", wheels, dependencies)
             meta = provision(scope, "matched-meta", "loopx", wheels, dependencies)
@@ -268,7 +268,8 @@ def main():
             receipt["stage"] = "node_refusal"
             receipt["negative_cases"] = unsupported(scope, core, supported, older)
             receipt["stage"] = "node_and_companion_recovery"
-            receipt["positive_cases"] = qualified(scope, core, meta, supported, older, wheels, dependencies)
+            receipt["positive_cases"] = {}
+            qualified(scope, core, meta, supported, older, wheels, dependencies, receipt["positive_cases"])
             receipt["stage"] = "complete"
             receipt["status"] = "passed"
     finally:
