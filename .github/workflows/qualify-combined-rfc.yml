@@ -1,0 +1,451 @@
+name: Composed small-kernel RFC qualification
+
+on:
+  push:
+    branches:
+      - codex/rfc-combined-gate-dec08
+    paths:
+      - .github/workflows/qualify-combined-rfc.yml
+
+permissions:
+  contents: read
+
+env:
+  LOOPX_USAGE_PING: "0"
+
+concurrency:
+  group: fork-rfc-combined-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    name: loopx-core
+    # Aggregate the focused Linux evidence for this candidate.
+    if: always()
+    needs: [core-execution, core-companions, known-regressions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require both package suites and the mapped regressions
+        env:
+          CORE_EXECUTION_RESULT: ${{ needs.core-execution.result }}
+          CORE_COMPANIONS_RESULT: ${{ needs.core-companions.result }}
+          KNOWN_REGRESSION_RESULT: ${{ needs.known-regressions.result }}
+        run: |
+          test "$CORE_EXECUTION_RESULT" = success
+          test "$CORE_COMPANIONS_RESULT" = success
+          test "$KNOWN_REGRESSION_RESULT" = success
+
+  core-execution:
+    name: loopx-core-execution
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 2929b8ff39b0155455f0e9767ad3342b48d366ee
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+      - uses: astral-sh/setup-uv@v7
+      - name: Confirm the candidate checkout
+        run: test "$(git rev-parse HEAD)" = 2929b8ff39b0155455f0e9767ad3342b48d366ee
+      - name: Prepare source validation environment
+        run: uv sync --extra test
+      - name: Build and separately install the standalone core
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py --output "$RUNNER_TEMP/core-source"
+          uv build "$RUNNER_TEMP/core-source" --out-dir "$RUNNER_TEMP/core-dist"
+          uv venv "$RUNNER_TEMP/core-env" --python .venv/bin/python
+          uv pip install --python "$RUNNER_TEMP/core-env/bin/python" "$RUNNER_TEMP"/core-dist/loopx_core-*.whl
+          echo "LOOPX_CORE_TEST_PYTHON=$RUNNER_TEMP/core-env/bin/python" >> "$GITHUB_ENV"
+      - name: Qualify installed execution, context, recovery, replay and refusal
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: >-
+          uv run --extra test python -m pytest -q
+          tests/test_core_distribution.py
+          tests/control_plane/test_installed_core_context.py
+
+      - name: Validate source release qualification and read-only errors
+        run: >-
+          uv run --extra test python -m pytest -q
+          tests/control_plane/test_release_commit_qualification.py
+          -k 'manifest or cli or source_identity or packaged_frontend'
+
+  core-companions:
+    name: loopx-core-companions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 2929b8ff39b0155455f0e9767ad3342b48d366ee
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Resolve legacy dashboard directory
+        id: legacy-dashboard
+        shell: bash
+        run: |
+          if [ -f deprecated/dashboard/package.json ]; then
+            echo "dir=deprecated/dashboard" >> "$GITHUB_OUTPUT"
+          else
+            echo "dir=apps/presentation/dashboard" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+          cache: npm
+          cache-dependency-path: ${{ steps.legacy-dashboard.outputs.dir }}/package-lock.json
+      - uses: astral-sh/setup-uv@v7
+      - name: Confirm the candidate checkout
+        run: test "$(git rev-parse HEAD)" = 2929b8ff39b0155455f0e9767ad3342b48d366ee
+      - name: Prepare source validation environment
+        run: uv sync --extra test
+      - name: Build and separately install the standalone core
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py --output "$RUNNER_TEMP/core-source"
+          uv build "$RUNNER_TEMP/core-source" --out-dir "$RUNNER_TEMP/core-dist"
+          uv venv "$RUNNER_TEMP/core-env" --python .venv/bin/python
+          uv pip install --python "$RUNNER_TEMP/core-env/bin/python" "$RUNNER_TEMP"/core-dist/loopx_core-*.whl
+          echo "LOOPX_CORE_TEST_PYTHON=$RUNNER_TEMP/core-env/bin/python" >> "$GITHUB_ENV"
+      - name: Qualify matching Benchmark Toolkit installation and recovery
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx-capability-benchmark-toolkit --output "$RUNNER_TEMP/benchmark-source"
+          uv build --wheel "$RUNNER_TEMP/benchmark-source" --out-dir "$RUNNER_TEMP/benchmark-dist"
+          export LOOPX_CORE_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/core-dist/loopx_core-*.whl)
+          export LOOPX_BENCHMARK_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/benchmark-dist/loopx_capability_benchmark_toolkit-*.whl)
+          uv run --extra test python -m pytest -q tests/test_core_benchmark_distribution.py
+
+      - name: Qualify matched recall installation, execution, and removal
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx-capability-agent-turn-recall --output "$RUNNER_TEMP/recall-source"
+          uv build --wheel "$RUNNER_TEMP/recall-source" --out-dir "$RUNNER_TEMP/core-dist"
+          uv pip install --python "$LOOPX_CORE_TEST_PYTHON" \
+            "$RUNNER_TEMP"/core-dist/loopx_capability_agent_turn_recall-*.whl
+          LOOPX_RECALL_TEST_ENABLED=1 uv run --extra test python -m pytest -q tests/test_core_recall_distribution.py
+          uv pip uninstall --python "$LOOPX_CORE_TEST_PYTHON" loopx-capability-agent-turn-recall
+          uv run --extra test python -m pytest -q tests/test_core_distribution.py \
+            -k 'reports_optional_turn_recall or completes_turn_with_configured_optional_recall'
+
+      - name: Qualify matched pull-request review installation, checkpoint and removal
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx-capability-pull-request-review --output "$RUNNER_TEMP/review-source"
+          uv build --wheel "$RUNNER_TEMP/review-source" --out-dir "$RUNNER_TEMP/core-dist"
+          uv pip install --python "$LOOPX_CORE_TEST_PYTHON" \
+            "$RUNNER_TEMP"/core-dist/loopx_capability_pull_request_review-*.whl
+          LOOPX_REVIEW_TEST_ENABLED=1 uv run --extra test python -m pytest -q tests/test_core_pr_review_distribution.py
+          uv pip uninstall --python "$LOOPX_CORE_TEST_PYTHON" loopx-capability-pull-request-review
+          uv run --extra test python -m pytest -q tests/test_core_pr_review_distribution.py -k discovers
+
+      - name: Qualify Issue Fix and the Standard CLI composition
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx-capability-issue-fix --output "$RUNNER_TEMP/issue-fix-source"
+          uv build --wheel "$RUNNER_TEMP/issue-fix-source" --out-dir "$RUNNER_TEMP/core-dist"
+          core_wheel=$(printf '%s' "$RUNNER_TEMP"/core-dist/loopx_core-*.whl)
+          python -m pip download --disable-pip-version-check --only-binary=:all: \
+            --dest "$RUNNER_TEMP/core-dist" "${core_wheel}[standard]" "$RUNNER_TEMP"/core-dist/loopx_capability_*.whl
+          uv pip install --python "$LOOPX_CORE_TEST_PYTHON" \
+            "$RUNNER_TEMP"/core-dist/loopx_capability_issue_fix-*.whl
+          LOOPX_ISSUE_FIX_TEST_ENABLED=1 uv run --extra test python -m pytest -q tests/test_core_issue_fix_distribution.py
+          uv pip uninstall --python "$LOOPX_CORE_TEST_PYTHON" loopx-capability-issue-fix
+          uv pip install --offline --no-index --find-links "$RUNNER_TEMP/core-dist" --reinstall-package loopx-core \
+            --python "$LOOPX_CORE_TEST_PYTHON" 'loopx-core[standard]'
+          LOOPX_ISSUE_FIX_TEST_ENABLED=1 LOOPX_REVIEW_TEST_ENABLED=1 LOOPX_RECALL_TEST_ENABLED=1 \
+            uv run --extra test python -m pytest -q \
+              tests/test_core_issue_fix_distribution.py tests/test_core_pr_review_distribution.py \
+              tests/test_core_recall_distribution.py -k 'installed'
+          uv pip uninstall --python "$LOOPX_CORE_TEST_PYTHON" \
+            loopx-capability-issue-fix loopx-capability-pull-request-review loopx-capability-agent-turn-recall
+          uv run --extra test python -m pytest -q tests/test_core_issue_fix_distribution.py -k 'quiet or retains_bound'
+          LOOPX_STANDARD_TEST_WHEELHOUSE="$RUNNER_TEMP/core-dist" uv run --extra test python -m pytest -q \
+            tests/test_core_standard_distribution.py
+
+      - name: Qualify research availability, Explore primary workflow, ledger recovery and removal
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python -m pytest -q tests/test_core_research_distribution.py
+          uv run --extra test python packages/loopx-core/prepare.py --distribution loopx-capability-research --output "$RUNNER_TEMP/research-source"
+          uv build --wheel "$RUNNER_TEMP/research-source" --out-dir "$RUNNER_TEMP/research-dist"
+          LOOPX_CORE_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/core-dist/loopx_core-*.whl) \
+            LOOPX_RESEARCH_TEST_WHEEL=$(printf '%s' "$RUNNER_TEMP"/research-dist/loopx_capability_research-*.whl) \
+            uv run --extra test python -m pytest -q tests/test_core_research_distribution.py -k c1_explore_readback
+          uv pip install --python "$LOOPX_CORE_TEST_PYTHON" "$RUNNER_TEMP"/research-dist/loopx_capability_research-*.whl
+          LOOPX_RESEARCH_TEST_ENABLED=1 uv run --extra test python -m pytest -q tests/test_core_research_distribution.py
+          LOOPX_RESEARCH_TEST_PYTHON="$LOOPX_CORE_TEST_PYTHON" uv run --extra test python -m pytest -q tests/capabilities/test_external_evidence_cli.py -k preserves_receipt_clocks_and_idempotent_ledger
+          uv pip uninstall --python "$LOOPX_CORE_TEST_PYTHON" loopx-capability-research
+          uv run --extra test python -m pytest -q tests/test_core_research_distribution.py
+          LOOPX_CORE_TEST_PYTHON="$LOOPX_CORE_TEST_PYTHON" uv run --extra test python -m pytest -q tests/test_core_distribution.py -k 'identity_help_and_unavailable_workspace or defers_explore_evaluation'
+      - name: Build the matching Workspace wheel
+        run: |
+          uv run --extra test python scripts/chat_bundle.py build --install
+          uv run --extra test python packages/loopx-core/prepare.py --distribution loopx-workspace --output "$RUNNER_TEMP/workspace-source"
+          uv build --wheel "$RUNNER_TEMP/workspace-source" --out-dir "$RUNNER_TEMP/workspace-dist"
+          printf 'LOOPX_CORE_TEST_WHEEL=%s\n' "$RUNNER_TEMP"/core-dist/loopx_core-*.whl >> "$GITHUB_ENV"
+          printf 'LOOPX_WORKSPACE_TEST_WHEEL=%s\n' "$RUNNER_TEMP"/workspace-dist/loopx_workspace-*.whl >> "$GITHUB_ENV"
+      - name: Qualify Workspace readback and removal on File and SQLite
+        run: uv run --extra test python -m pytest -q tests/test_core_workspace_distribution.py
+
+      - name: Qualify a clean install of the matched split release
+        shell: bash
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx --output "$RUNNER_TEMP/meta-source"
+          uv build --wheel "$RUNNER_TEMP/meta-source" --out-dir "$RUNNER_TEMP/meta-dist"
+          uv run --extra test python packages/loopx-core/prepare.py \
+            --distribution loopx-cli-compat --output "$RUNNER_TEMP/cli-compat-source"
+          uv build --wheel "$RUNNER_TEMP/cli-compat-source" --out-dir "$RUNNER_TEMP/meta-dist"
+          version_tag=$(python -I -S scripts/release_artifacts.py expected-tag)
+          version=${version_tag#v}
+          install_root="$RUNNER_TEMP/split-meta-env"
+          python -m venv "$install_root"
+          "$install_root/bin/python" -m pip install --disable-pip-version-check --no-index --only-binary=:all: \
+            --find-links "$RUNNER_TEMP/meta-dist" --find-links "$RUNNER_TEMP/core-dist" \
+            --find-links "$RUNNER_TEMP/workspace-dist" --find-links "$RUNNER_TEMP/benchmark-dist" \
+            --find-links "$RUNNER_TEMP/research-dist" "loopx==$version"
+          "$install_root/bin/python" -m pip check
+          (
+            cd "$RUNNER_TEMP"
+            "$install_root/bin/loopx" --format json doctor --installation-only --deep | tee "$RUNNER_TEMP/split-meta-doctor.json"
+            "$install_root/bin/loopx" --format json preset list > "$RUNNER_TEMP/split-meta-presets.json"
+          )
+          "$install_root/bin/python" -I - "$version" "$RUNNER_TEMP/split-meta-doctor.json" "$RUNNER_TEMP/split-meta-presets.json" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from importlib.metadata import files
+          from pathlib import Path
+
+          version, receipt_path, preset_path = sys.argv[1:]
+          receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+          assert receipt["ok"] and receipt["service_runtime_identity"]["package_version"] == version, receipt
+          companions = receipt["companion_distributions"]
+          assert {companion["distribution"] for companion in companions} == {
+              "loopx-cli-compat",
+              "loopx-workspace",
+              "loopx-capability-agent-turn-recall",
+              "loopx-capability-benchmark-toolkit",
+              "loopx-capability-issue-fix",
+              "loopx-capability-pull-request-review",
+              "loopx-capability-research",
+          }, companions
+          assert all(
+              companion["installed"] and companion["ready"] and companion["version"] == version
+              for companion in companions
+          ), companions
+          presets = json.loads(Path(preset_path).read_text(encoding="utf-8"))
+          assert presets["ok"] is True and presets["schema_version"] == "loopx_beginner_preset_picker_v0", presets
+          assert presets["presets"], presets
+          core_files = {path.as_posix() for path in files("loopx-core")}
+          compat_files = {path.as_posix() for path in files("loopx-cli-compat")}
+          canary_files = {
+              "loopx/cli_commands/canary.py",
+              "loopx/cli_commands/canary_release_qualification.py",
+              "loopx/control_plane/testing/cli_output_budget.py",
+              "loopx/control_plane/testing/release_commit_qualification.py",
+          }
+          assert canary_files <= compat_files and not (canary_files & core_files)
+          temp_dir = Path(receipt_path).parent
+          qualification = subprocess.run(
+              [Path(sys.executable).with_name("loopx"), "--format", "json", "canary", "release-qualification",
+               "--manifest-json", temp_dir / "missing-release-qualification.json"],
+              cwd=temp_dir, capture_output=True, text=True,
+          )
+          assert qualification.returncode == 1, (qualification.stdout, qualification.stderr)
+          rejected = json.loads(qualification.stdout)
+          assert rejected["error"] == "manifest_unreadable", rejected
+          assert not rejected["read_boundary"]["release_mutation_invoked"], rejected
+          PY
+
+      - name: Qualify compatibility wheel removal and exact restore
+        env:
+          LOOPX_USAGE_PING: "0"
+        run: |
+          install_root="$RUNNER_TEMP/split-meta-env"
+          "$install_root/bin/python" -I - "$RUNNER_TEMP" <<'PYTHON'
+          import importlib.metadata
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          temp = Path(sys.argv[1])
+          python = Path(sys.executable)
+          cli = python.with_name("loopx")
+          core, = (temp / "core-dist").glob("loopx_core-*.whl")
+          compat, = (temp / "meta-dist").glob("loopx_cli_compat-*.whl")
+          def archive_sources(archive):
+              with ZipFile(archive) as package:
+                  return {name for name in package.namelist() if name.startswith("loopx/") and name.endswith(".py")}
+          core_paths, compat_paths = map(archive_sources, (core, compat))
+          moved = {
+              path for path in compat_paths if path.startswith("loopx/control_plane/testing/")
+              or path in {"loopx/cli_commands/canary.py", "loopx/cli_commands/canary_release_qualification.py"}
+          }
+          assert len(moved) == 44 and not (core_paths & compat_paths), (moved, core_paths & compat_paths)
+          def call(*args, **kwargs):
+              return subprocess.run(args, cwd=temp, text=True, capture_output=True, **kwargs)
+          preset_args = ("--format", "json", "preset", "list")
+          console = json.loads(call(cli, *preset_args, check=True).stdout)
+          for module in ("loopx.entrypoint", "loopx.cli"):
+              module_output = json.loads(call(python, "-I", "-m", module, *preset_args, check=True).stdout)
+              assert module_output == console, module
+          assert console["ok"] and console["presets"]
+          def doctor():
+              result = call(cli, "--format", "json", "doctor", "--installation-only", "--deep")
+              return result.returncode, json.loads(result.stdout)
+          def qualification():
+              return call(cli, "--format", "json", "canary", "release-qualification", "--manifest-json",
+                          temp / "missing-release-qualification.json")
+          before = qualification()
+          assert before.returncode == 1 and json.loads(before.stdout)["error"] == "manifest_unreadable"
+          code, original = doctor()
+          assert code == 0 and original["ok"]
+          call(python, "-m", "pip", "uninstall", "-y", "loopx-cli-compat", check=True)
+          code, missing = doctor()
+          assert code != 0 and not missing["ok"]
+          row, = (row for row in missing["companion_distributions"] if row["distribution"] == "loopx-cli-compat")
+          assert not row["ready"], row
+          refused = qualification()
+          assert refused.returncode == 2 and "unavailable in the standalone core" in refused.stderr
+          call(python, "-m", "pip", "install", "--no-index", "--no-deps", compat, check=True)
+          call(python, "-m", "pip", "check", check=True)
+          code, restored = doctor()
+          assert code == 0 and restored["ok"]
+          assert restored["service_runtime_identity"]["package_fingerprint"] == original["service_runtime_identity"]["package_fingerprint"]
+          after = qualification()
+          assert (after.returncode, after.stdout, after.stderr) == (before.returncode, before.stdout, before.stderr)
+          receipt = {
+              "version": importlib.metadata.version("loopx-cli-compat"),
+              "core_wheel_python_files": len(core_paths), "cli_compat_wheel_python_files": len(compat_paths),
+              "moved_python_files_once": len(moved), "core_wheel_bytes": core.stat().st_size,
+              "cli_compat_wheel_bytes": compat.stat().st_size, "canary_direct": "same_read_only_result_after_restore",
+              "missing_cli_compat": "doctor_named_and_cli_refused", "fingerprint_restored": True,
+              "installed_preset_entries_equal": ["loopx", "loopx.entrypoint", "loopx.cli"],
+              "preset_count": len(console["presets"]), "ready_companion_count": len(original["companion_distributions"]),
+          }
+          (temp / "core-canary-closure.json").write_text(json.dumps(receipt), encoding="utf-8")
+          print(json.dumps(receipt, sort_keys=True))
+          PYTHON
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core-canary-closure
+          path: ${{ runner.temp }}/core-canary-closure.json
+          retention-days: 7
+          if-no-files-found: error
+
+  known-regressions:
+    name: mapped-python-regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 2929b8ff39b0155455f0e9767ad3342b48d366ee
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+      - uses: astral-sh/setup-uv@v7
+      - name: Confirm the composed commit and tree
+        run: |
+          test "$(git rev-parse HEAD)" = 2929b8ff39b0155455f0e9767ad3342b48d366ee
+          test "$(git rev-parse HEAD^{tree})" = 375f2a0bc6eb535a69cc1022f8c9dc8ee493e715
+      - name: Install source and its test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -e ".[test]"
+          npm ci --ignore-scripts
+      - name: Re-run the mapped Python failures and adjacent contracts
+        id: mapped
+        run: >-
+          python -m pytest -q --no-cov -n 2 --dist loadfile
+          --junitxml "$RUNNER_TEMP/known-regressions.xml"
+          tests/architecture/test_content_digest_single_owner.py::test_only_the_owner_module_states_a_whole_value_digest_shape
+          tests/architecture/test_reward_memory_field_vocabulary_owner.py::test_only_the_owner_module_compiles_each_pattern
+          tests/architecture/test_source_session_registry_denial.py::test_direct_project_registry_loaders_have_source_session_denial
+          tests/capabilities/test_conversation_bindings_contract.py::test_management_view_reuses_observed_request_snapshot_for_multiple_replies
+          tests/capabilities/test_explore_machine_defaults.py::test_todo_settlement_plan_uses_selected_runtime
+          tests/control_plane/test_completed_lease_takeover.py::test_unprepared_turn_cannot_bypass_admission_via_completed_lease_takeover
+          tests/control_plane/test_goal_create_session.py::test_created_session_adopts_original_task_only_with_independent_owner_check
+          tests/control_plane/test_goal_session_check_preparation.py::test_fenced_native_task_dispatch_then_ordinary_read_reset_preserves_session_defaults
+          tests/control_plane/test_original_task_entry.py::test_original_http_task_reuses_requested_checker_and_session
+          tests/control_plane/test_replan_successor_guard_reentry.py::test_settled_successor_decision_links_its_delivery_in_the_next_review
+          tests/control_plane/test_turn_host_decision_capture.py::test_complete_codex_launch_shares_input_check_only_within_attempt
+          tests/control_plane/test_unsettled_recovery_admission_bound.py::test_recovery_attention_keeps_inbox_read_without_admitting_work
+          tests/test_agy_goal_mode_host_runtime.py::test_archive_rollback_to_pre_consolidation_release_preserves_saved_commands
+          tests/test_agy_goal_mode_host_runtime.py::test_heartbeat_tick_long_idle_stall_fallback_and_min_cooldown
+          tests/test_agy_goal_mode_host_runtime.py::test_heartbeat_tick_real_daemon_ls_ps_lstart_and_core_quota_gate
+          tests/test_agy_goal_mode_host_runtime.py::test_heartbeat_tick_respects_quota_gate_missing_timestamp_and_toctou
+          tests/test_agy_goal_mode_host_runtime.py::test_heartbeat_tick_send_failure_keeps_cooldown_lock_and_returns_error
+          tests/test_agy_goal_mode_host_runtime.py::test_heartbeat_tick_wakes_once_after_ls_restart_and_dedups_per_ls_pid
+          tests/test_agy_goal_mode_host_runtime.py::test_probe_cascade_summary_prefers_conversation_service_and_falls_back
+          tests/test_antigravity_adapter_contract.py::test_antigravity_adapter_preserves_caller_typing_contracts
+          tests/test_audit_cli_and_runtime_fixes.py::test_agy_native_input_accepts_ls_url_and_rejects_malformed_replies
+          tests/test_chat_activity.py::test_dashboard_reader_mirrors_the_step_vocabulary
+          tests/test_chat_codex_history.py::test_codex_adapter_zero_any_and_cross_file_caller_mypy_contract
+          tests/test_cli_entrypoint.py::test_goal_id_path_traversal_and_unsearchable_registry_fail_closed
+          tests/test_cli_entrypoint.py::test_registry_inspection_preserves_git_requirement_precedence
+          tests/test_distribution_runtime_identity.py::test_missing_record_declared_file_refuses_runtime_identity_in_real_wheel
+          tests/test_distribution_runtime_identity.py::test_real_pip_compiled_and_uncompiled_wheel_have_the_same_identity
+          tests/test_loopx_turn_codex_cli.py::test_codex_cli_restores_raw_context_when_prefetch_source_disappears_at_launch
+          tests/test_peer_collaboration.py::test_peer_mailbox_uri_preserves_windows_native_paths
+          tests/test_runtime_subprocess_utf8.py::test_shipped_runtime_pins_utf8_for_every_text_mode_subprocess_call
+          tests/architecture/test_top_level_module_budget.py
+          tests/test_hosts_goal_mode_batch2_consolidation.py
+          tests/test_release_artifact_publication.py
+      - name: Write a compact result without captured output
+        if: always() && steps.mapped.outcome != 'skipped'
+        run: |
+          python - <<'REPORT'
+          import collections
+          import json
+          import os
+          import pathlib
+          import xml.etree.ElementTree as xml
+
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          report = temp / "known-regressions.xml"
+          counts = collections.Counter()
+          exceptions = []
+          for case in xml.parse(report).iter("testcase"):
+              status = next((child.tag for child in case if child.tag in {"failure", "error", "skipped"}), "passed")
+              counts[status] += 1
+              if status != "passed":
+                  exceptions.append({"test": case.attrib["classname"] + "." + case.attrib["name"], "status": status})
+          data = {"counts": dict(counts), "exceptions": exceptions}
+          (temp / "known-regressions.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+          print(json.dumps(data, sort_keys=True))
+          REPORT
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.mapped.outcome != 'skipped'
+        with:
+          name: mapped-python-regressions
+          path: ${{ runner.temp }}/known-regressions.json
+          retention-days: 7
+          if-no-files-found: error
