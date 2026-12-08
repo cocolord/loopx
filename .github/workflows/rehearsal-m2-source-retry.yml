@@ -1,0 +1,38 @@
+name: M2 source and compatibility cycle
+
+on:
+  push:
+    branches:
+    - codex/m2-m3-installed-hosts-20261208
+    paths:
+    - .github/workflows/rehearsal-m2-source-retry.yml
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      LOOPX_USAGE_PING: '0'
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: 468c78bbbd993d1bbc0aca04f3f9cddd3c5b9cf7
+        persist-credentials: false
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.11'
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: 0.11.16
+        enable-cache: false
+    - name: Verify the same source and run the full host-migration test file
+      run: |
+        test "$(git rev-parse HEAD)" = 468c78bbbd993d1bbc0aca04f3f9cddd3c5b9cf7
+        uv run --no-project --with pytest --with packaging --with mcp==1.30.0 \
+          python -m pytest -q --loopx-min-free-tmp-mib=128 \
+          --basetemp "$RUNNER_TEMP/m2-source-pytest" tests/test_hosts_goal_mode_batch2_consolidation.py
