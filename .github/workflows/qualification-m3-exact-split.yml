@@ -1,0 +1,102 @@
+name: M3 exact split package and browser qualification
+
+"on":
+  push:
+    branches: [codex/rfc-split-native-check-20261208]
+    paths:
+      - .github/qualification/m3_exact_split.py
+      - .github/workflows/qualification-m3-exact-split.yml
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: c7dbcc440466a2c0b40ca34c79ec95366d00346a
+  CANDIDATE_TREE: d092a6a3353bc1cd7c46bf562738ca357dfdb90d
+  BASELINE_SHA: 10fc7ce8b928a153e41a91315bbdf0b51c04d84d
+  LOOPX_USAGE_PING: "0"
+  UV_PYTHON_DOWNLOADS: never
+  npm_config_audit: "false"
+  npm_config_fund: "false"
+
+jobs:
+  windows-wheel:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/qualification
+      - uses: actions/checkout@v7
+        with:
+          repository: cocolord/loopx
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+          enable-cache: false
+      - run: python .github/qualification/m3_exact_split.py windows
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: m3-exact-split-windows
+          path: ${{ runner.temp }}/m3-exact-split-windows.json
+          retention-days: 2
+          if-no-files-found: error
+
+  ubuntu-browser:
+    if: github.repository == 'cocolord/loopx'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/qualification
+      - uses: actions/checkout@v7
+        with:
+          repository: cocolord/loopx
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: loopx-project/loopx
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Prepare the shared compiled Chat bundle and browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/m3-browser-binaries
+        working-directory: candidate
+        run: |
+          python -m pip install --disable-pip-version-check -e '.[test]'
+          python scripts/chat_bundle.py build --install
+          python scripts/chat_bundle.py verify --source
+          apps/presentation/dashboard/node_modules/.bin/playwright install --with-deps chromium
+      - run: python .github/qualification/m3_exact_split.py browser
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: m3-exact-split-browser
+          path: ${{ runner.temp }}/m3-exact-split-browser.json
+          retention-days: 2
+          if-no-files-found: error
