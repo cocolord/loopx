@@ -253,7 +253,7 @@ def browser_environment(private_home, temporary, port):
         XDG_CACHE_HOME=str(private_home / ".cache"), XDG_DATA_HOME=str(private_home / ".local/share"),
         LOOPX_RUNTIME_ROOT=str(private_home / ".loopx"), LOOPX_REGISTRY=str(private_home / ".loopx/registry.json"),
         LOOPX_TEST_PYTHON=sys.executable,
-        LOOPX_PLAYWRIGHT_PACKAGE=str(CANDIDATE / "apps/presentation/dashboard/node_modules/playwright"),
+        LOOPX_PLAYWRIGHT_PACKAGE=os.environ["M3_PLAYWRIGHT_PACKAGE"],
         LOOPX_PERSONAL_WORKSPACE_SCENARIO="attached-host-follow-up",
         LOOPX_PERSONAL_WORKSPACE_PACKAGED="1", LOOPX_PERSONAL_WORKSPACE_PORT=str(port),
         LOOPX_USAGE_PING="0", PYTHONDONTWRITEBYTECODE="1",

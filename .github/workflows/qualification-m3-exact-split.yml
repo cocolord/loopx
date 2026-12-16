@@ -96,7 +96,9 @@ jobs:
           python -m pip install --disable-pip-version-check -e '.[test]'
           python scripts/chat_bundle.py build --install
           python scripts/chat_bundle.py verify --source
-          apps/presentation/dashboard/node_modules/.bin/playwright install --with-deps chromium
+          dashboard="$(python -c 'from pathlib import Path; from loopx.presentation.chat_bundle import legacy_dashboard_relpath; print(legacy_dashboard_relpath(Path.cwd()))')"
+          "$dashboard/node_modules/.bin/playwright" install --with-deps chromium
+          echo "M3_PLAYWRIGHT_PACKAGE=$PWD/$dashboard/node_modules/playwright" >> "$GITHUB_ENV"
       - run: python .github/qualification/m3_exact_split.py browser
       - uses: actions/upload-artifact@v7
         if: always()
