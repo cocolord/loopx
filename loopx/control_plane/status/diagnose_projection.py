@@ -178,6 +178,17 @@ def _is_synthetic_contract_item(item: Mapping[str, object] | None) -> bool:
     return _expect_bool(resp, "synthetic", "is_synthetic_contract_item")
 
 
+def goal_attention_items(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep original rows and send only the fields used to identify aggregate alerts."""
+    if not items:
+        return []
+    identities = [{"goal_id": item.get("goal_id"), "source": item.get("source")} for item in items]
+    flags = _invoke_policy("synthetic_contract_item_flags", {"items": _wire_json(identities)}).get("flags")
+    if not isinstance(flags, list) or len(flags) != len(items) or not all(isinstance(flag, bool) for flag in flags):
+        raise RuntimeError("Invalid TypeScript synthetic_contract_item_flags response")
+    return [item for item, synthetic in zip(items, flags, strict=True) if not synthetic]
+
+
 def _attention_packet_key(item: Mapping[str, object] | None) -> tuple[bool, str] | None:
     key = _invoke_policy(
         "attention_packet_key",

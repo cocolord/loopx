@@ -350,6 +350,33 @@ def test_health_blocker_preserves_unreadable_ledger_diagnostics() -> None:
     assert item["quota"]["unreadable_event_reasons"] == ["artifact_missing"]
 
 
+@pytest.mark.parametrize("size", [1, 10, 50])
+def test_quota_plan_classifies_one_page_in_one_projection(monkeypatch, size: int) -> None:
+    from loopx.control_plane.status import diagnose_projection
+
+    calls = []
+    rpc = diagnose_projection.effect_runtime_projection_result
+
+    def record(method, params):
+        calls.append(params)
+        return rpc(method, params)
+
+    monkeypatch.setattr(diagnose_projection, "effect_runtime_projection_result", record)
+    row = {"goal_id": "g", "source": "run_history", "quota": {"state": "eligible"}}
+    payload = _status_payload(goal=_goal("g"), attention=row)
+    payload["attention_queue"]["items"].extend(
+        {**row, "goal_id": f"other-{i}"} for i in range(1, size)
+    )
+    plan = build_quota_plan(payload, mode="plan")
+    assert [item["goal_id"] for item in plan["groups"]["eligible"]] == ["g"]
+    assert len(calls) == 1
+    assert calls[0]["operation"] == "synthetic_contract_item_flags"
+    assert calls[0]["items"] == [
+        {"goal_id": item["goal_id"], "source": item["source"]}
+        for item in payload["attention_queue"]["items"]
+    ]
+
+
 @pytest.mark.parametrize("contract_first", [True, False])
 @pytest.mark.parametrize("blocked", [False, True])
 def test_contract_alert_is_separate_from_same_named_goal(contract_first: bool, blocked: bool) -> None:
