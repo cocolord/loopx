@@ -413,7 +413,8 @@ def recovery_probe(
             "ok", "schema_version", "mode", "error", "effects", "effects_scope", "agent_selection",
             "turn_start_capability_hook_dispatch", "error_code", "selection_required", "turn_instance_id",
             "action_portfolio",
-        } and native.get("error_code") in (None, "action_selection_required", "quota_exhausted"))
+        } and (native.get("error_code") in (None, "action_selection_required", "quota_exhausted")
+               or interrupted and native.get("error_code") == "interrupted"))
         refused = (native.get("error_code") == "stale_goal_authority" and bool(todo_id)
                    and not preparing and choices is None and watch is None and obligation is None)
         oar_input_refused = (
