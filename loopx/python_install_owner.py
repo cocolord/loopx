@@ -525,6 +525,7 @@ WORKSPACE_NATIVE_CHAT_MODULES = (
     "loopx.capabilities.native_chat.turn_release",
 )
 MATERIAL_LIFECYCLE_DISTRIBUTION = "loopx-capability-material-lifecycle"
+CONTENT_OPS_DISTRIBUTION = "loopx-capability-content-ops"
 RESEARCH_DISTRIBUTION = "loopx-capability-research"
 BENCHMARK_TOOLKIT_DISTRIBUTION = "loopx-capability-benchmark-toolkit"
 CORE_RUNTIME_COMPANION_DISTRIBUTIONS = (
@@ -534,6 +535,7 @@ CORE_RUNTIME_COMPANION_DISTRIBUTIONS = (
     "loopx-capability-pull-request-review",
     "loopx-capability-issue-fix",
     MATERIAL_LIFECYCLE_DISTRIBUTION,
+    CONTENT_OPS_DISTRIBUTION,
     RESEARCH_DISTRIBUTION,
 )
 

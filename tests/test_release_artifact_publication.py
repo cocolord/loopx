@@ -67,7 +67,7 @@ SPLIT_VERSION = "1.2.3rc1"
 SPLIT_PACKAGES = (
     "loopx", "loopx-core", "loopx-workspace",
     "loopx-capability-agent-turn-recall", "loopx-capability-benchmark-toolkit",
-    "loopx-capability-issue-fix", "loopx-capability-material-lifecycle",
+    "loopx-capability-content-ops", "loopx-capability-issue-fix", "loopx-capability-material-lifecycle",
     "loopx-capability-pull-request-review", "loopx-capability-research",
 )
 SPLIT_PINS = tuple(f"{name}=={SPLIT_VERSION}" for name in SPLIT_PACKAGES[1:])
