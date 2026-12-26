@@ -240,31 +240,10 @@ def test_installed_core_material_lifecycle_availability(core_python, tmp_path):
         assert MATERIAL_LIFECYCLE_INSTALL_HINT in detail["next_real_step"]
         refused = _run(core_python, ["material-lifecycle", "architecture", "--format", "json"], tmp_path, expected=2)
         assert DISTRIBUTION in refused.stderr
-        # content_ops.reference.inspect_reference_materials must fail with actionable ValueError.
-        ref_check = subprocess.run(
-            [str(core_python), "-I", "-c", (
-                "from pathlib import Path\n"
-                "from loopx.capabilities.content_ops.reference import inspect_reference_materials\n"
-                "try:\n"
-                "    inspect_reference_materials(library_path=Path('missing.json'), goal_id='g', store_id='s', observed_at='2026-01-01T00:00:00Z')\n"
-                "except ValueError as exc:\n"
-                "    assert 'loopx-capability-material-lifecycle' in str(exc), str(exc)\n"
-                "    print('ok')\n"
-                "else:\n"
-                "    raise AssertionError('expected ValueError')\n"
-            )],
-            cwd=tmp_path,
-            env=_environment(core_python),
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert ref_check.returncode == 0, (ref_check.stdout, ref_check.stderr)
-        assert ref_check.stdout.strip() == "ok"
 
 
 @pytest.mark.skipif(not MATERIAL_LIFECYCLE_ENABLED, reason="material-lifecycle wheel not installed")
-def test_installed_material_lifecycle_content_ops_inventory_and_doctor(core_python, tmp_path):
+def test_installed_material_lifecycle_doctor(core_python, tmp_path):
     doctor = json.loads(
         _run(core_python, ["doctor", "--installation-only", "--format", "json"], tmp_path).stdout
     )

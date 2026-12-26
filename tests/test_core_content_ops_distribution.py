@@ -191,6 +191,22 @@ def test_installed_core_content_ops_availability(core_python, tmp_path):
             ).stdout
         )
         assert ref_out["ok"] is True
+        has_material = os.environ.get("LOOPX_MATERIAL_LIFECYCLE_TEST_ENABLED") == "1"
+        before = lib_path.read_bytes()
+        inspection = json.loads(_run(
+            core_python,
+            ["content-ops", "reference", "inventory", "--library-json", str(lib_path),
+             "--goal-id", "g", "--store-id", "s", "--observed-at", "2026-01-01T00:00:00Z",
+             "--format", "json"],
+            tmp_path, expected=0 if has_material else 1,
+        ).stdout)
+        assert lib_path.read_bytes() == before
+        assert inspection["ok"] is has_material
+        if has_material:
+            assert inspection["inventory"]["item_count"] == 0
+            assert inspection["inventory"]["source_mutation_authorized"] is False
+        else:
+            assert "loopx-capability-material-lifecycle" in inspection["error"]
         vc_out = json.loads(
             _run(core_python, ["value-connectors", "install-check", "--format", "json"], tmp_path).stdout
         )
