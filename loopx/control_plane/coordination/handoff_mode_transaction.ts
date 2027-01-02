@@ -29,7 +29,14 @@ function commandReceipt(input: HandoffModeSetInput, hash: string) {
   return new CoordinationCommandReceipt({result_schema: RESULT_SCHEMA,
     identity: {schema_version: RECEIPT_SCHEMA, goal_id: input.goal_id,
       operation_id: input.operation_id, request_sha256: hash},
-    failure: (code, reason) => failure(code, reason, "decision_rejection"),
+    failure: (code, reason) => {
+      if (code !== "invalid_coordination_command_receipt") return failure(code, reason, "decision_rejection");
+      // Readback may fail after commit. Use only the validated request identity.
+      const message = `${reason}. The write may have committed. After restoring reliable reads, retry only ` +
+        `with the same operation ID ${JSON.stringify(input.operation_id)}.`;
+      return {...failure(code, message),
+        recovery: {operation_id: input.operation_id, retry_with_same_operation_id: true}};
+    },
     decode(record) {
       const decision = canonicalAuthorityObject(record.decision, "handoff mode decision receipt");
       // Compare historical modes, even when the current head has moved on.

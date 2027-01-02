@@ -60,6 +60,10 @@ for (const Store of [FileAuthorityStore, SqliteAuthorityStore]) {
         const result = await executeHandoffModeSet(contradictory(), request);
         assert.partialDeepStrictEqual(result, {status: "failed", changed: false,
           reason_code: "invalid_coordination_command_receipt"}, goal_id);
+        const recovery = {operation_id: request.operation_id, retry_with_same_operation_id: true};
+        assert.deepEqual(result.recovery, recovery);
+        assert.equal(result.failure_kind, undefined);
+        assert.ok(String(result.reason).includes(request.operation_id));
 
         const observe = async () => ({
           head: await reopen().loadAuthority(),
@@ -93,6 +97,7 @@ for (const Store of [FileAuthorityStore, SqliteAuthorityStore]) {
           if (flip) {
             assert.equal(replay.status, "failed");
             assert.equal(replay.reason_code, "invalid_coordination_command_receipt");
+            assert.deepEqual(replay.recovery, recovery);
           } else {
             assert.equal(replay.status, "replayed");
             assert.equal(replay.projection_delivery, changed ? "pending" : "not_required");
